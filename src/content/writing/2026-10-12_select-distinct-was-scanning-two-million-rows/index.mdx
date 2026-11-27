@@ -3,7 +3,7 @@ title: 'SELECT DISTINCT was scanning two million rows'
 description:
   'Listing the sites in Puls got slower the longer you used it. A loose index scan with a recursive CTE took it from
   92 ms to 0.01 ms.'
-date: '2026-10-12'
+date: '2026-11-27'
 slug: 'select-distinct-was-scanning-two-million-rows'
 category: code
 tags:
@@ -11,7 +11,7 @@ tags:
   - performance
   - puls
   - note-to-myself
-published: false
+published: true
 author: Nicklas Jarnesjö
 ---
 
@@ -68,8 +68,8 @@ you don't notice until the day you do.
 
 ## Don't do it everywhere
 
-The goals table still uses a plain `DISTINCT`. It's small and not on any hot path. The recursive version is harder to
-read, so I'd only use it where the table is big and the query runs often.
+The `stats:build` command still uses a plain `DISTINCT`. It runs once after an upgrade, if at all, not on every page
+load. The recursive version is harder to read, so I'd only use it where the table is big and the query runs often.
 
 I wrote the tests against the old query first and ran the same tests against the new one. Same results, including the
 empty table. That gave me a lot more confidence than just looking at the SQL and nodding.
