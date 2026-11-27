@@ -18,8 +18,8 @@ author: Nicklas Jarnesjö
 When I released [Puls](/writing/puls-cookieless-analytics-in-a-single-php-file/) I wrote that you just drop one PHP file
 on a server and you're done. And for me that's true. I run it on Forge like everything else.
 
-But I've been thinking about what open source actually means. If it's only easy for me, it's not really for anyone
-else. So during the spring I built a bunch of things I don't use myself.
+But I've been thinking about what open source actually means. If it's only easy for me, it's not really for anyone else.
+So during the spring I built a bunch of things I don't use myself.
 
 ## Docker
 
@@ -28,18 +28,20 @@ I don't run Puls in Docker. I don't need to.
 But a lot of people who self-host things do it with Docker and nothing else. If there's no image, there's no Puls for
 them. Simple as that.
 
-So there's a Dockerfile now. Alpine and PHP's built-in server, around 93 MB. The entrypoint sets everything up on the
-first start: generates the app key and creates an admin user from an `ADMIN_PASSWORD` environment variable. And a
-`docker-compose.yml` so it's one command locally.
+So there's a Dockerfile now. Alpine and PHP's built-in server, around 110 MB. The entrypoint sets everything up on the
+first start and creates an admin user from an `ADMIN_PASSWORD` environment variable. And a `docker-compose.yml` so it's
+one command locally.
+
+Every release is a ready-made image on GitHub's registry too, so you don't even have to build it.
 
 ## One-click deploys
 
 Same reasoning. Some people don't want a server at all. So there are configs for Render, Railway and Fly.io, and a
-deploy button in the README.
+deploy button in the install guide.
 
-Funny detail. I host most of my stuff on DigitalOcean, so that was the first one I set up. But their App Platform doesn't have
-persistent disks for Docker apps. And Puls is SQLite, so the database would disappear on every deploy. Replaced it with
-Fly.io, which has volumes.
+Funny detail. I host most of my stuff on DigitalOcean, so that was the first one I set up. But their App Platform
+doesn't have persistent disks for Docker apps. And Puls is SQLite, so the database would disappear on every deploy.
+Replaced it with Fly.io, which has volumes.
 
 ## White-label
 
@@ -49,8 +51,8 @@ small "Powered by Puls" in the footer.
 
 ## A CLI you don't have to read docs for
 
-Every CLI command works without arguments now. Run `php puls share:create` and it asks which site and when the link
-should expire, instead of failing because you forgot a flag.
+Every command you type yourself works without arguments now. Run `php puls share:create` and it asks which site and when
+the link should expire, instead of failing because you forgot a flag.
 
 I added it because I kept forgetting the arguments myself. But it's even more important for someone who has never used
 it before.
@@ -58,8 +60,8 @@ it before.
 ## Shareable dashboards
 
 This one I did need. Clients want to see their stats without getting an account. So now there are read-only links with a
-token, scoped to one site. Turned out to be useful for other things too, Odlingsguiden pulls its monthly report through
-one.
+token, scoped to one site or a group of sites. Turned out to be useful for other things too, Odlingsguiden pulls its
+monthly report through one.
 
 ## Accessibility
 
@@ -75,10 +77,11 @@ None of it changed how the dashboard looks.
 
 Honestly, I don't know how many people run Puls. It doesn't phone home, so I have no idea. That's kind of the point.
 
-{/* TODO: anything you know? Stars, issues, someone who emailed? */}
+What I do know is what shows up on GitHub. 11 stars, two forks, and since October some real help: bug reports for things
+I had missed, and pull requests that are part of Puls now.
 
-But if someone finds it and wants to try it, I don't want the first ten minutes to be the reason they give up. Every
-one of these things removes a reason to give up.
+But if someone finds it and wants to try it, I don't want the first ten minutes to be the reason they give up. Every one
+of these things removes a reason to give up.
 
 And it's the same thing we're learning with [Odlingsguiden](/writing/odlingsguiden-seven-months-later/). Building
 something good isn't enough. People have to be able to get to it.
