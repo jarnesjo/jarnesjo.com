@@ -1,0 +1,118 @@
+---
+title: 'Astro.redirect in a static build is a meta refresh, and it ended up in my sitemap'
+description:
+  'The old /blog/ addresses on this site redirected with Astro.redirect, and in a static build that is an HTML page. 30
+  of them sat in my sitemap. I fixed it with a sitemap filter, real redirects in nginx and a slash on every internal
+  link.'
+date: '2026-12-11'
+slug: 'astro-redirect-in-a-static-build-is-a-meta-refresh'
+category: code
+tags:
+  - astro
+  - seo
+  - nginx
+  - note-to-myself
+published: false
+author: Nicklas Jarnesjö
+---
+
+When I [moved this blog from Next.js to Astro](/writing/moving-from-nextjs-to-astro/) I wanted the old addresses to keep
+working. Posts used to live under `/blog/` and now they are under `/writing/`, so I added a small page that sends every
+old post to its new address.
+
+```js:src/pages/blog/[...slug].astro
+---
+import {getCollection} from 'astro:content'
+
+export async function getStaticPaths() {
+  const posts = await getCollection('writing', ({data}) => data.published !== false)
+  return posts.map(post => ({
+    params: {slug: post.data.slug}
+  }))
+}
+
+return Astro.redirect(`/writing/${Astro.params.slug}/`, 301)
+---
+```
+
+And for the feed and the `/blog` page a few lines in `astro.config.mjs`:
+
+```js:astro.config.mjs
+redirects: {
+  '/rss': '/feed.xml',
+  '/feed': '/feed.xml',
+  '/blog': '/writing/'
+}
+```
+
+It says 301 right there in the code, so I thought I was done.
+
+But this is a static build. This site is plain files behind nginx, so there is no server code that can answer with a
+301, and Astro writes an HTML page instead:
+
+```html
+<meta http-equiv="refresh" content="0;url=/writing/zsh-ate-my-docker-image-tag/" />
+<meta name="robots" content="noindex" />
+```
+
+A browser follows it right away and you never notice. But the page itself answers 200, and that gave me two problems I
+hadn't thought about.
+
+## It ended up in my sitemap
+
+`@astrojs/sitemap` lists every page Astro builds, and a redirect page is a page. When I crawled my own site in October,
+30 of the 103 addresses in my sitemap were these redirect pages. So almost a third of my sitemap asked Google to index
+pages that said `noindex` themselves.
+
+The fix is a filter in the config:
+
+```js:astro.config.mjs
+// /blog/* are meta refresh redirects to /writing/*, so they don't belong in the sitemap
+sitemap({filter: page => !new URL(page).pathname.startsWith('/blog/')})
+```
+
+## Feed readers don't follow a meta refresh
+
+`/rss` and `/feed` were the same kind of page. A browser goes on to `/feed.xml`, but a feed reader gets an HTML page
+and gives up.
+
+So now nginx does the real redirects, before Astro's pages are even reached:
+
+```nginx
+location ~ ^/(rss|feed)/?$ { return 301 /feed.xml; }
+location ~ ^/blog/?$ { return 301 /writing/; }
+location ~ ^/blog/(.+?)/?$ { return 301 /writing/$1/; }
+```
+
+And to be honest my own feed was part of the problem. The "Read full article" link in every item pointed at
+`/blog/<slug>` without a slash, so anyone clicking it went through two redirects before they got to the post. Now it
+links straight to `/writing/<slug>/`.
+
+## Every link without a slash was a redirect too
+
+While I was at it I found one more. Astro builds `/writing/my-post/index.html`, so `/writing/my-post` without the slash
+is a 301 from the server to the address with the slash. And almost all my internal links were written without it.
+
+One extra hop is not a big deal for one click, but it was on almost every internal link, for visitors and crawlers.
+So I added the slash everywhere, and a test that reads every HTML file in `dist` and fails if a link to a page is
+missing it. That way I don't have to remember it.
+
+```js:tests/routes.test.js
+it('end pages with a slash, so they skip the server redirect', async () => {
+  const files = (await readdir(DIST, {recursive: true})).filter(file => file.endsWith('.html'))
+  const missing = new Set()
+  for (const file of files) {
+    const html = await readFile(join(DIST, file), 'utf-8')
+    for (const [, href] of html.matchAll(/href="(\/[^"#?]*)/g)) {
+      // Files like /feed.xml or /og/post.png have no slash
+      if (!href.endsWith('/') && !href.split('/').pop().includes('.')) missing.add(href)
+    }
+  }
+  expect([...missing]).toEqual([])
+})
+```
+
+So a note to myself: in a static build `Astro.redirect` only writes an HTML page, so put the real redirects in the
+server. And look at the sitemap after the build.
+
+Hope it can help someone else who moves their blog.
