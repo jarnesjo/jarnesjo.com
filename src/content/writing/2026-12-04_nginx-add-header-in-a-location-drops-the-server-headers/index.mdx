@@ -1,0 +1,120 @@
+---
+title: 'An add_header in an nginx location dropped the security headers on my assets'
+description:
+  'I set Cache-Control with add_header in the nginx location for /_astro/. That dropped every add_header from the
+  server block there, so my assets had no nosniff for months. Forge puts its default headers in the server block, so
+  the pages looked fine.'
+date: '2027-01-08'
+slug: 'nginx-add-header-in-a-location-drops-the-server-headers'
+category: code
+tags:
+  - nginx
+  - forge
+  - note-to-myself
+published: false
+author: Nicklas Jarnesjö
+---
+
+When I [moved this blog from Next.js to Astro](/writing/moving-from-nextjs-to-astro/) in March I added two location
+blocks to the nginx config. Astro puts the built CSS and JS under `/_astro/` with a hash in the file name, so those can
+be cached for a year. Images and sounds live under `/static/`.
+
+```nginx
+# Hashed assets (Astro _astro/), cache forever
+location /_astro/ {
+    expires 1y;
+    add_header Cache-Control "public, immutable";
+}
+
+# Static files (images, sounds etc), cache 30 days
+location /static/ {
+    expires 30d;
+    add_header Cache-Control "public";
+}
+```
+
+Looks harmless, it's just a cache header.
+
+In October I let [Vaka](/writing/vaka-self-hosted-site-monitoring-with-one-alert-per-server/), my own monitoring
+tool, look at this site and the security headers got an E. So I started adding the missing ones. While I was at it I
+found out that the files under `/_astro/` didn't send `nosniff` at all.
+
+## One add_header and the rest are gone
+
+That's how `add_header` works in nginx. A location only gets the `add_header` lines from the server block if it has
+none of its own. Add a single one, like my `Cache-Control`, and every header from the server block is gone for that
+location.
+
+Everything under `/_astro/` got its cache header and none of the security headers. Same thing under `/static/`. And it
+had probably been like that since March.
+
+## Why I didn't notice
+
+Forge puts three headers in the server block by default: `X-Frame-Options`, `X-XSS-Protection` and
+`X-Content-Type-Options`. Every page had `nosniff` from those, and if you check the front page everything looks fine.
+
+It was only the CSS, JS and images that were missing it. And who looks at the headers of a CSS file?
+
+## The fix
+
+Keep `add_header` out of location blocks. Now the headers sit once in the server block, and the locations only have
+`expires`:
+
+```nginx
+# Security headers, set once for every response
+add_header Strict-Transport-Security "max-age=31536000" always;
+add_header X-Content-Type-Options "nosniff" always;
+add_header X-Frame-Options "SAMEORIGIN" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+
+location /_astro/ {
+    expires 1y;
+}
+
+location /static/ {
+    expires 30d;
+}
+```
+
+`expires` sets `Cache-Control: max-age` by itself, so I never needed the `add_header` for caching. I lost `immutable`,
+but behind Cloudflare `max-age` is enough.
+
+I took Forge's three lines out and put these in their place. `X-XSS-Protection` is gone on purpose. Browsers have
+dropped it, and the old filter it turned on could be abused.
+
+Two weeks later Vaka gave the headers an A.
+
+## Check it with curl
+
+The front page tells you nothing here. Check one address for every location block. The 404 page has its own location
+in my config too, so that one goes in the list:
+
+```bash
+for url in / /_astro/Default.DbK-KBv6.css /static/favicons/favicon.ico /nope/; do
+  echo "$url"
+  curl -sI "https://jarnesjo.com$url" | grep -i nosniff
+done
+```
+
+```text
+/
+x-content-type-options: nosniff
+/_astro/Default.DbK-KBv6.css
+x-content-type-options: nosniff
+/static/favicons/favicon.ico
+x-content-type-options: nosniff
+/nope/
+x-content-type-options: nosniff
+```
+
+If one of them comes back without the line, look for an `add_header` in that location.
+
+The file under `/_astro/` has a hash in its name, so take a real one from your `dist/_astro/` folder.
+
+If you're behind Cloudflare, purge the cache after the change. A file it already has keeps the headers it was cached
+with, so curl can show you the old ones even after the fix.
+
+So a note to myself: no `add_header` in a location block. And when I check headers I take a file under `/_astro/` too.
+
+Hope it can help someone.
