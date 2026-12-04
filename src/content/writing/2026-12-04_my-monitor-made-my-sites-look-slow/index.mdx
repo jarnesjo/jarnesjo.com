@@ -1,0 +1,97 @@
+---
+title: 'My monitor made my sites look slow'
+description:
+  'When Vaka started watching our sites, every one of them took 2 to 3.5 seconds to answer, but the sites were fine.
+  Vaka asked at the worst second of the minute, and it asked 30 sites at once.'
+date: '2026-12-18'
+slug: 'my-monitor-made-my-sites-look-slow'
+category: code
+tags:
+  - vaka
+  - performance
+  - php
+  - note-to-myself
+published: false
+author: Nicklas Jarnesjö
+---
+
+The first day [Vaka](/writing/vaka-self-hosted-site-monitoring-with-one-alert-per-server/) watched our sites for real,
+every single one of them answered in 2 to 3.5 seconds. Measured from somewhere else, the same sites answered in about
+0.2 seconds.
+
+So either all our sites got slow on the same day, or my monitor was wrong. It was the monitor, for two different
+reasons, and the launch post only had room for one of them.
+
+## Second 2 is a bad time to ask
+
+Cron starts Vaka at the top of every minute, and the first check went out at about second 2. I ran the same check on the
+server, once at second 2 and once at second 15.
+
+At second 2, DNS was done after 61 ms and the TLS handshake after 560 ms, and then nothing happened until the first byte
+came at 2521 ms. At second 15 the first byte came at 405 ms.
+
+The network was fine, the servers were busy. They start their own cron jobs at the top of the minute too, and for a few
+seconds they answer several times slower than at any other time. Vaka asked in exactly those seconds, every time.
+Visitors come at any second of the minute, so my numbers were a lot worse than what most of them get.
+
+Now a run from cron waits until second 15 before it checks anything. You can pick another second with `RUN_AT_SECOND` in
+`.env`. When I run it by hand in the terminal it starts right away.
+
+If your own check is a script in cron, a sleep in front of it does the same thing:
+
+```text
+* * * * * sleep 15; php /path/to/check.php
+```
+
+And if you want to see where the time goes, curl can split it up for you. Run it at second 2 and at second 15 and
+compare:
+
+```bash
+curl -s -o /dev/null https://example.com/ -w \
+  'dns %{time_namelookup}\ntls %{time_appconnect}\nfirst byte %{time_starttransfer}\n'
+```
+
+## 30 sites in the same minute
+
+After that the numbers looked a lot better. But a day later I saw that one minute in every five was still slow.
+
+Vaka checks a site every five minutes, and the next check was simply now plus five minutes. I had imported all our sites
+in one go, so they all came due in the same minute, and then again five minutes later, forever.
+
+30 of our 47 sites were asked in the same minute, 16 in the next and one on its own. Two minutes out of five nobody was
+asked at all.
+
+So a server with a lot of sites got asked for all of them at the same moment. Same problem as at second 2, but this time
+it was Vaka that made the rush. The median response times were between 413 and 500 ms, and in the busy minute the median
+reached 1.9 seconds.
+
+## A minute of its own
+
+The fix was to give each site its own minute within its interval, from its id modulo the interval:
+
+```php:src/checks/uptime.php
+function next_uptime_slot(int $siteId, int $intervalMinutes, int $now): int
+{
+    $interval = max(1, $intervalMinutes);
+    $next = intdiv($now, 60) + 1;
+    $next += ((($siteId % $interval) - $next) % $interval + $interval) % $interval;
+    return $next * 60;
+}
+```
+
+Site 7 with a five minute interval gets minute 2. It's checked at 12:02, 12:07, 12:12 and so on, at second 15 of course.
+The `+ $interval) % $interval` part is there because `%` in PHP keeps the sign, so `-2 % 5` is `-2` and not `3`. Without
+it you could get a minute that has already passed.
+
+With 50 sites every five minutes that's about ten a minute. For us it landed on 8 to 10 sites a minute, and the median
+response times went down to between 157 and 331 ms, with the same sites on the same servers.
+
+Spread out like this, the sites on one server are no longer all checked in the same run, and Vaka's one alert per server
+needs them in the same run. That still works, because Vaka checks the other sites on a server right away when one of
+them starts failing. A failing site is also checked every minute, whatever its own minute is.
+
+## If you measure from cron
+
+If your response times look worse than what you see in the browser, look at when you ask before you blame the sites. I'm
+writing this down mostly for my own sake, since I will forget it the next time I measure something from cron. Hope it
+can help someone else too.
